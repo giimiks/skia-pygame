@@ -19,6 +19,15 @@ class ComponentRegistry():
         self._seq += 1
         bisect.insort(self.list, (obj.z_order, self._seq, obj))
 
+    def resize_all(self, new_width: int, new_height: int):
+        """Resize all registered components at once."""
+        for _, _, component in self.list:
+            component.resize(new_width, new_height)
+            component.pg_surface = pygame.image.frombuffer(
+                memoryview(component.pixels),
+                (component.width, component.height), 
+                "RGBA")
+
 class Component(ABC):
     def __init__(self, pos_x: int, pos_y: int, width: int, height: int, z_order:int, z_registry: ComponentRegistry):
         self.width = width
@@ -28,6 +37,7 @@ class Component(ABC):
         self.CY = self.height//2
         self.z_order = z_order
         self.sk_surface = self.__construct_surface()
+        self.pg_surface = pygame.image.frombuffer(memoryview(self.pixels),(self.width, self.height), "RGBA")
         self.canvas = self.__get_canvas()
         self.rect = pygame.Rect(pos_x, pos_y, width, height)
         z_registry.register(self)
@@ -52,11 +62,41 @@ class Component(ABC):
         surface = skia.Surface.MakeRasterDirect(info, memoryview(self.pixels), row_bytes)
         return surface
     
+
+    def resize(self, new_width: int, new_height: int):
+        """Called when the window or component is resized."""
+        self.width = new_width
+        self.height = new_height
+        self.pixels = np.zeros((self.height, self.width, 4), dtype=np.uint8, order="C")
+        self.sk_surface = self.__construct_surface()
+        self.canvas = self.__get_canvas()
+        self.rect.width = new_width
+        self.rect.height = new_height
+        self.CX = self.width // 2
+        self.CY = self.height // 2
+
     """
     Returns a skia.Canvas to be used for drawing
     """
     def __get_canvas(self)-> skia.Canvas:
         return self.sk_surface.getCanvas()
+    
+    @staticmethod
+    def skia_flush_after(func):
+        def wrapper(self: Component, *args, **kwargs):
+            result = func(self, *args, **kwargs)
+            self.sk_surface.flushAndSubmit()
+
+            # Convert the NumPy pixel buffer to a temporary Surface view
+            self.pg_surface = pygame.image.frombuffer(
+                memoryview(self.pixels),
+                (self.width, self.height),
+                "RGBA"
+            )
+            return result
+        return wrapper
+
+
 
     """
     TODO: method to calculate points in point_dict automatically, so that we can easily grab them from the object
@@ -65,7 +105,14 @@ class Component(ABC):
     def draw(self, point_dict: dict["Component", tuple[int, int]] | None = None) -> pygame.Surface:
         raise NotImplementedError("draw needs to at least return a pygame.surface")
 
+
+
+
 def get_pg_surface(width: int, height: int, 
                    pixels: NDArray[np.uint8], 
                    format: Literal['P', 'RGB', 'BGR', 'BGRA', 'RGBX', 'RGBA', 'ARGB']) -> pygame.Surface:
     return pygame.image.frombuffer(memoryview(pixels), (width, height), format)
+
+def scale_to_screen(val, min, scale):
+    x = (val - min) * scale
+    return x
